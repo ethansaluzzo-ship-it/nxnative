@@ -22,5 +22,9 @@ jobs:
         run: command -v xcodegen || brew install xcodegen
 
       - name: Compile iOS test application
+        env:
+          DM_GAME: "0100000000010000"
+          DM_IOS_RENDERER: legacy
+          DM_LEGACY_TARGET: a10x
         run: |
           python3 dm/ios/tools/build_smoke.py --output "$RUNNER_TEMP/ios-smoke"
