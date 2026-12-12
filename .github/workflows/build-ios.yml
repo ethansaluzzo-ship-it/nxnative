@@ -8,6 +8,11 @@ permissions:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        game: ["01006F8002326000", "010051F0207B2000", "0100000000010000"]
+    name: Legacy iOS 18 (${{ matrix.game }})
     runs-on: macos-latest
     timeout-minutes: 40
 
@@ -18,12 +23,18 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - name: Check iOS toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          bash -n dm/ios/tools/build_ipa.sh
+
       - name: Install XcodeGen
         run: command -v xcodegen || brew install xcodegen
 
       - name: Compile iOS test application
         env:
-          DM_GAME: "0100000000010000"
+          DM_GAME: ${{ matrix.game }}
           DM_IOS_RENDERER: legacy
           DM_LEGACY_TARGET: a10x
           DM_IOS_DEPLOYMENT_TARGET: "18.0"
