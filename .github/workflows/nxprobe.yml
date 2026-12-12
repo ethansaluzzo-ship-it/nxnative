@@ -1,0 +1,261 @@
+name: NXProbe iOS 18
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build standalone Metal probe using the legacy primitive expander
+        shell: bash
+        run: |
+          cat > Probe.m <<'SOURCE'
+          #import <UIKit/UIKit.h>
+          #import <MetalKit/MetalKit.h>
+          #import <os/proc.h>
+          #import "nvn_primitive.h"
+
+          static UIColor *ink(void) { return [UIColor colorWithRed:.39 green:.97 blue:.81 alpha:1]; }
+          static UILabel *label(NSString *text, CGFloat size, BOOL bold) {
+              UILabel *l = [UILabel new];
+              l.font = bold ? [UIFont systemFontOfSize:size weight:UIFontWeightBold] :
+                  [UIFont monospacedSystemFontOfSize:size weight:UIFontWeightMedium];
+              l.textColor = UIColor.whiteColor; l.text = text; l.numberOfLines = 0;
+              return l;
+          }
+          @interface Pad : UIView
+          @property(nonatomic,strong) NSMutableDictionary<NSValue *, UIView *> *points;
+          @property(nonatomic,strong) UILabel *caption;
+          @property(nonatomic) NSInteger peak;
+          @end
+          @implementation Pad
+          - (void)refresh {
+              self.peak = MAX(self.peak, (NSInteger)self.points.count);
+              self.caption.text = [NSString stringWithFormat:@"TOUCHES  %lu   /   MAX  %ld",
+                  (unsigned long)self.points.count,(long)self.peak];
+          }
+          - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+              for (UITouch *t in touches) {
+                  UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0,0,52,52)];
+                  dot.userInteractionEnabled = NO; dot.layer.cornerRadius = 26;
+                  dot.layer.borderColor = ink().CGColor; dot.layer.borderWidth = 2;
+                  dot.backgroundColor = [ink() colorWithAlphaComponent:.33];
+                  self.points[[NSValue valueWithNonretainedObject:t]] = dot;
+                  [self addSubview:dot]; dot.center = [t locationInView:self];
+              }
+              [self refresh];
+          }
+          - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+              for (UITouch *t in touches)
+                  self.points[[NSValue valueWithNonretainedObject:t]].center = [t locationInView:self];
+          }
+          - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+              for (UITouch *t in touches) {
+                  NSValue *key = [NSValue valueWithNonretainedObject:t];
+                  [self.points[key] removeFromSuperview]; [self.points removeObjectForKey:key];
+              }
+              [self refresh];
+          }
+          - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+              [self touchesEnded:touches withEvent:event];
+          }
+          @end
+
+          @interface Probe : UIViewController <MTKViewDelegate>
+          @end
+          @implementation Probe {
+              MTKView *screen; Pad *pad; UILabel *stats, *state, *hardware;
+              id<MTLCommandQueue> queue; id<MTLRenderPipelineState> pipeline;
+              id<MTLBuffer> indices;
+              double start, last; int frames, total; BOOL finished;
+          }
+          - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
+          - (void)viewDidLoad {
+              [super viewDidLoad];
+              self.view.backgroundColor = [UIColor colorWithRed:.035 green:.059 blue:.105 alpha:1];
+              id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
+              screen = [[MTKView alloc] initWithFrame:CGRectZero device:gpu];
+              screen.paused = YES; screen.preferredFramesPerSecond = 60;
+              screen.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
+              screen.layer.cornerRadius = 18; screen.clipsToBounds = YES;
+              screen.userInteractionEnabled = NO;
+              pad = [Pad new]; pad.points = [NSMutableDictionary dictionary];
+              pad.multipleTouchEnabled = YES; pad.clipsToBounds = YES;
+              pad.layer.cornerRadius = 18; pad.layer.borderWidth = 1;
+              pad.layer.borderColor = [ink() colorWithAlphaComponent:.42].CGColor;
+              [pad addSubview:screen]; screen.translatesAutoresizingMaskIntoConstraints = NO;
+              [NSLayoutConstraint activateConstraints:@[
+                  [screen.topAnchor constraintEqualToAnchor:pad.topAnchor],
+                  [screen.bottomAnchor constraintEqualToAnchor:pad.bottomAnchor],
+                  [screen.leftAnchor constraintEqualToAnchor:pad.leftAnchor],
+                  [screen.rightAnchor constraintEqualToAnchor:pad.rightAnchor]]];
+              UILabel *title = label(@"NXNative   /   Diagnostic",24,YES);
+              hardware = label([NSString stringWithFormat:@"%@  ·  iOS %@\nApple5 %@   •   BC %@   •   RAM %.1f Gio",
+                  gpu.name ?: @"Metal indisponible",UIDevice.currentDevice.systemVersion,
+                  [gpu supportsFamily:MTLGPUFamilyApple5] ? @"oui":@"non",
+                  gpu.supportsBCTextureCompression ? @"oui":@"non",
+                  NSProcessInfo.processInfo.physicalMemory/1073741824.0],13,NO);
+              state = label(@"Préparation de Metal…",16,YES); state.textColor = ink();
+              stats = label(@"En attente du GPU",14,NO);
+              pad.caption = label(@"",14,NO); pad.caption.textColor = ink(); [pad refresh];
+              UILabel *help = label(@"Pose plusieurs doigts sur l’image. Le test graphique mesure les images terminées en 20 s.",13,YES);
+              help.textColor = UIColor.lightGrayColor;
+              UIButton *again = [UIButton buttonWithType:UIButtonTypeSystem];
+              [again setTitle:@"Relancer" forState:UIControlStateNormal];
+              [again addTarget:self action:@selector(run) forControlEvents:UIControlEventTouchUpInside];
+              again.enabled = NO;
+              UIButton *share = [UIButton buttonWithType:UIButtonTypeSystem];
+              [share setTitle:@"Partager le bilan" forState:UIControlStateNormal];
+              [share addTarget:self action:@selector(report:) forControlEvents:UIControlEventTouchUpInside];
+              UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[again,share]];
+              buttons.distribution = UIStackViewDistributionFillEqually;
+              buttons.tintColor = ink(); buttons.backgroundColor = [UIColor colorWithWhite:1 alpha:.09];
+              buttons.layer.cornerRadius = 14; [buttons.heightAnchor constraintEqualToConstant:48].active = YES;
+              UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title,hardware,pad,pad.caption,help,state,stats,buttons]];
+              stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 14;
+              stack.translatesAutoresizingMaskIntoConstraints = NO; [self.view addSubview:stack];
+              UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+              [NSLayoutConstraint activateConstraints:@[
+                  [stack.topAnchor constraintEqualToAnchor:safe.topAnchor constant:16],
+                  [stack.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-14],
+                  [stack.leftAnchor constraintEqualToAnchor:safe.leftAnchor constant:20],
+                  [stack.rightAnchor constraintEqualToAnchor:safe.rightAnchor constant:-20]]];
+              [self measure:0];
+              if (!gpu) { state.text = @"Metal indisponible"; return; }
+              uint8_t src[] = {0,1,2,3}; uint32_t out[6], expected[] = {0,1,2,0,2,3};
+              if (nvn_expand_primitive(out,src,4,1,7,0,0)!=6 || memcmp(out,expected,sizeof out)) {
+                  state.text = @"Échec des indices NVN legacy"; return;
+              }
+              indices = [gpu newBufferWithBytes:out length:sizeof out options:MTLResourceStorageModeShared];
+              queue = [gpu newCommandQueue];
+              NSString *source = @"#include <metal_stdlib>\nusing namespace metal;\n"
+              "vertex float4 vs(uint i [[vertex_id]]) { return float4((i==1||i==2)?1.0:-1.0,i>=2?1.0:-1.0,0.,1.); }"
+              "fragment float4 fs(float4 pos [[position]],constant float4 &u [[buffer(0)]]) {"
+              "float2 p=(pos.xy-.5*u.xy)/min(u.x,u.y); float t=u.z; float r=length(p);"
+              "float a=atan2(p.y,p.x); float v=.0; float3 c=float3(.035,.07,.155);"
+              "for(int j=0;j<7;j++){float f=float(j);float d=r-.21-.026*f-.037*sin(a*3.+t+f*.42)-.018*cos(5.*a-1.6*t+f);"
+              "v=.0018/(abs(d)+.002);c+=v*mix(float3(.32,.23,.96),float3(.08,.94,.71),f/6.);}"
+              "return float4(c,1.);}";
+              NSError *error = nil;
+              id<MTLLibrary> lib = [gpu newLibraryWithSource:source options:nil error:&error];
+              if (!lib) { state.text = error.localizedDescription ?: @"Erreur MSL"; return; }
+              MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
+              desc.vertexFunction = [lib newFunctionWithName:@"vs"]; desc.fragmentFunction = [lib newFunctionWithName:@"fs"];
+              desc.colorAttachments[0].pixelFormat = screen.colorPixelFormat;
+              pipeline = [gpu newRenderPipelineStateWithDescriptor:desc error:&error];
+              if (!pipeline || !queue || !indices) { state.text = error.localizedDescription ?: @"Erreur GPU"; return; }
+              screen.delegate = self; again.enabled = YES;
+              [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(interrupt:) name:UIApplicationWillResignActiveNotification object:nil];
+              [self run];
+          }
+          - (void)interrupt:(NSNotification *)n {
+              if (!finished) { finished = YES; screen.paused = YES; state.text = @"Test interrompu • Relancer"; }
+          }
+          - (void)measure:(double)fps {
+              stats.text = [NSString stringWithFormat:@"%.1f i/s   ·   %.0f × %.0f px\nMarge mémoire de l’app  %.0f Mio\nAllocations Metal      %.1f Mio",
+                  fps,screen.drawableSize.width,screen.drawableSize.height,
+                  os_proc_available_memory()/1048576.0,screen.device.currentAllocatedSize/1048576.0];
+          }
+          - (void)report:(UIButton *)sender {
+              NSString *text = [NSString stringWithFormat:@"NXNative • test Metal + indices NVN legacy\n%@\n%@\n%@\n%@",hardware.text,state.text,stats.text,pad.caption.text];
+              UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:@[text] applicationActivities:nil];
+              vc.popoverPresentationController.sourceView = sender;
+              [self presentViewController:vc animated:YES completion:nil];
+          }
+          - (void)run {
+              finished = NO; start = last = 0; frames = total = 0; pad.peak = 0; [pad refresh];
+              state.text = @"Metal • démarrage"; screen.paused = NO;
+          }
+          - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
+          - (void)drawInMTKView:(MTKView *)view {
+              if (finished) return;
+              MTLRenderPassDescriptor *pass = view.currentRenderPassDescriptor;
+              id<CAMetalDrawable> drawable = view.currentDrawable;
+              if (!pass || !drawable) return;
+              double now = CACurrentMediaTime();
+              if (!start) start = last = now;
+              double epoch = start;
+              float params[4] = {view.drawableSize.width,view.drawableSize.height,now-start,0};
+              id<MTLCommandBuffer> cb = [queue commandBuffer];
+              id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
+              if (!enc) { state.text = @"Erreur d’encodage"; finished = YES; screen.paused = YES; return; }
+              [enc setRenderPipelineState:pipeline]; [enc setFragmentBytes:params length:sizeof params atIndex:0];
+              [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:6 indexType:MTLIndexTypeUInt32 indexBuffer:indices indexBufferOffset:0];
+              [enc endEncoding]; [cb presentDrawable:drawable];
+              [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+                  dispatch_async(dispatch_get_main_queue(), ^{
+                      if (self->finished || self->start != epoch) return;
+                      if (done.status != MTLCommandBufferStatusCompleted) {
+                          self->state.text = done.error.localizedDescription ?: @"Erreur de rendu";
+                          self->finished = YES; self->screen.paused = YES; return;
+                      }
+                      double tick = CACurrentMediaTime(), elapsed = tick - epoch;
+                      self->frames++; self->total++;
+                      if (elapsed >= 20) {
+                          self->finished = YES; self->screen.paused = YES;
+                          self->state.text = @"Metal et indices legacy • moyenne";
+                          [self measure:self->total/elapsed];
+                      } else if (tick-self->last >= .5) {
+                          self->state.text = [NSString stringWithFormat:@"Metal • %.0f s restantes",ceil(20-elapsed)];
+                          [self measure:self->frames/(tick-self->last)]; self->last = tick; self->frames = 0;
+                      }
+                  });
+              }];
+              [cb commit];
+          }
+          @end
+
+          @interface App : UIResponder <UIApplicationDelegate>
+          @property(nonatomic,strong) UIWindow *window;
+          @end
+          @implementation App
+          - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+              self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+              self.window.rootViewController = [Probe new]; [self.window makeKeyAndVisible]; return YES;
+          }
+          @end
+          int main(int argc,char **argv) {
+              @autoreleasepool { return UIApplicationMain(argc,argv,nil,NSStringFromClass(App.class)); }
+          }
+          SOURCE
+          set -eu
+          mkdir -p Payload/NXProbe.app
+          APP=Payload/NXProbe.app
+          cat > "$APP/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>NXProbe</string>
+          <key>CFBundleIdentifier</key><string>org.nxnative.probe</string>
+          <key>CFBundleName</key><string>NXProbe</string>
+          <key>CFBundleDisplayName</key><string>NX Diagnostic</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+          <key>CFBundleShortVersionString</key><string>1.0</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>MinimumOSVersion</key><string>18.0</string>
+          <key>UIDeviceFamily</key><array><integer>1</integer></array>
+          <key>LSRequiresIPhoneOS</key><true/>
+          <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+          <key>UILaunchScreen</key><dict/>
+          <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+          </dict></plist>
+          PLIST
+          plutil -lint "$APP/Info.plist"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -O2 -fobjc-arc -fblocks -I dm/gfx/nvn/legacy Probe.m -framework UIKit -framework Foundation -framework QuartzCore -framework Metal -framework MetalKit -o "$APP/NXProbe"
+          cp LICENSE "$APP/LICENSE.txt"
+          xcrun lipo -verify_arch arm64 "$APP/NXProbe"
+          xcrun vtool -show-build "$APP/NXProbe"
+          zip -qr NXProbe-iOS18.ipa Payload/NXProbe.app
+          unzip -t NXProbe-iOS18.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXProbe-iOS18
+          path: NXProbe-iOS18.ipa
+          retention-days: 1
+          if-no-files-found: error
