@@ -40,6 +40,13 @@ public func dmGameMenu() -> UnsafeMutableRawPointer {
 
 private func gameMenuItems() -> [UIMenuElement] {
     var controls: [UIMenuElement] = []
+    #if DM_NVN_MODERN_RENDERER
+    if dm_pad_tap_offered() {
+        let tapOn = dm_pad_tap()
+        controls.append(UIAction(title: GameMenuText.tap.text, state: tapOn ? .on : .off) { _ in dm_pad_tap_set(!tapOn) })
+    }
+    if dm_pad_custom_offered() { controls.append(touchControlsMenu()) }
+    #endif
     var items: [UIMenuElement] = []
     var placed = false
     if let m = gameMenuModel {
@@ -64,12 +71,44 @@ private func gameMenuItems() -> [UIMenuElement] {
         upload.subtitle = PrewarmUpload.detail
         items.append(UIMenu(options: .displayInline, children: [upload]))
     }
+    #if DM_NVN_MODERN_RENDERER
     // First, above the layout and the settings: it is the one mid-game action a player reaches for often
     let shot = UIAction(title: GameMenuText.screenshot.text, image: UIImage(systemName: "camera")) { _ in front_screenshot_take() }
     items.insert(UIMenu(options: .displayInline, children: [shot]), at: 0)
+    #endif
     return items
 }
 
+#if DM_NVN_MODERN_RENDERER
+private func touchControlsMenu() -> UIMenu {
+    let curScale = dm_pad_scale()
+    let scales = [80, 100, 120].map { pct in
+        UIAction(title: "\(pct)%", state: curScale == pct ? .on : .off) { _ in dm_pad_scale_set(Int32(pct)) }
+    }
+    let size = UIMenu(title: "Size", options: .singleSelection, children: scales)
+    let curOpacity = dm_pad_opacity()
+    let opacities = [25, 50, 75, 100].map { pct in
+        UIAction(title: "\(pct)%", state: curOpacity == pct ? .on : .off) { _ in dm_pad_opacity_set(Int32(pct)) }
+    }
+    let opacity = UIMenu(title: "Opacity", options: .singleSelection, children: opacities)
+    let swapOn = dm_pad_swap_face()
+    let swap = UIAction(title: "Swap A/B and X/Y", state: swapOn ? .on : .off) { _ in dm_pad_swap_face_set(!swapOn) }
+    let toggles = [(Int32(0), "Left stick"), (Int32(1), "D-pad"), (Int32(2), "Right stick"), (Int32(3), "L3 / R3")].map { id, title in
+        let on = dm_pad_control_shown(id)
+        return UIAction(title: title, state: on ? .on : .off) { _ in dm_pad_control_set(id, !on) }
+    }
+    var groups: [UIMenuElement] = [
+        UIMenu(options: .displayInline, children: [size, opacity]),
+        UIMenu(options: .displayInline, children: [swap] + toggles)
+    ]
+    if dm_pad_custom_changed() {
+        groups.append(UIMenu(options: .displayInline, children: [
+            UIAction(title: "Reset", attributes: .destructive) { _ in dm_pad_custom_reset() }
+        ]))
+    }
+    return UIMenu(title: GameMenuText.touchControls.text, children: groups)
+}
+#endif
 private func gameMenuRow(_ m: LauncherModel, _ s: Setting) -> UIMenuElement {
     let now = m.values[s.env] ?? s.def, fixed = m.fixed.contains(s.env)
     let attributes: UIMenuElement.Attributes = fixed ? .disabled : []

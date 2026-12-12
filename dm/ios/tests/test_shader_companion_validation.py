@@ -210,9 +210,12 @@ class ShaderCompanionValidationTests(unittest.TestCase):
 
     def test_build_preflight_runs_before_generation_and_packing(self):
         source = (IOS / "tools/build_ipa.sh").read_text()
-        check = 'python3 tools/validate_shader_companions.py "$GD/$COMPANION_REQUIREMENTS"'
+        check = '"${DM_PYTHON:-python3}" tools/validate_shader_companions.py "$GD/$COMPANION_REQUIREMENTS"'
+        self.assertIn('companion_args+=(--legacy-audit "$W/legacy-resource-audit.json")', source)
+        self.assertIn(check + ' "${companion_args[@]}" ||', source)
+        self.assertLess(source.index(check), source.index('\ncheck_program\n'))
         self.assertLess(source.index(check), source.index('t "generate Gen/'))
-        self.assertLess(source.index(check), source.index("python3 tools/pack_ipa.py"))
+        self.assertLess(source.index(check), source.index('"${DM_PYTHON:-python3}" tools/pack_ipa.py'))
         self.assertIn('die "profile companion requirements are missing:', source)
 
 

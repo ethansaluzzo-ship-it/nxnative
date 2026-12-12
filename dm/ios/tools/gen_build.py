@@ -49,6 +49,7 @@ for s in srcs:
 print('HEADER_SEARCH_PATHS = $(inherited) ' + ' '.join(f'"{d}"' for d in incs + dirs))
 if renderer == 'metal4':
     defs.append('-DDM_NVN_MODERN_RENDERER=1')
+    print('SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) DM_NVN_MODERN_RENDERER')
 print('OTHER_CFLAGS = $(inherited) ' + ' '.join(defs))
 print('IPHONEOS_DEPLOYMENT_TARGET = ' + minimum)
 sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], capture_output=True, text=True, check=True).stdout.strip()

@@ -7,7 +7,11 @@
 #include <unistd.h>
 #include <pthread.h>
 #include "nvn_pipeline_cache.h"
+#if (TARGET_OS_IPHONE && !defined(DM_NVN_MODERN_RENDERER)) || defined(DM_NVN_LEGACY_RENDERER_TEST)
+#include "legacy/dmsh_chain.h"
+#else
 #include "dmsh_chain.h"
+#endif
 #include "game_profile.h"
 
 #define PCLOG(...) do { fprintf(stderr, "[pipeline-cache] " __VA_ARGS__); fputc('\n', stderr); } while (0)

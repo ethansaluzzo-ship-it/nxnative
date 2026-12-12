@@ -80,7 +80,8 @@ def main():
     marker = 'ci-fixture.txt'
     (romfs / marker).write_text('Synthetic CI resource; no game data.\n')
     (shaders / marker).write_text('Synthetic CI resource; no shader library.\n')
-    chain_h = REPO / 'dm/gfx/nvn/dmsh_chain.h'
+    nvn = REPO / 'dm/gfx/nvn'
+    chain_h = (nvn / 'legacy' if renderer == 'legacy' else nvn) / 'dmsh_chain.h'
     chain = next(line.split('"')[1] for line in chain_h.read_text().splitlines()
                  if line.startswith('#define DMSH_CHAIN "'))
     derived = root / 'derived'

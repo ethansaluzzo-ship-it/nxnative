@@ -3,7 +3,11 @@
 #include "front.h"
 #include "session_events.h"
 #include "dm_lan_peers.h"
+#if (TARGET_OS_IPHONE && !defined(DM_NVN_MODERN_RENDERER)) || defined(DM_NVN_LEGACY_RENDERER_TEST)
+#include "../gfx/nvn/legacy/dmsh_chain.h"
+#else
 #include "../gfx/nvn/dmsh_chain.h"
+#endif
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdatomic.h>
 #include <sys/resource.h>
