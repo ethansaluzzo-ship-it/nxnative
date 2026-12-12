@@ -249,7 +249,7 @@ jobs:
           plutil -lint "$APP/Info.plist"
           xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -O2 -fobjc-arc -fblocks -I dm/gfx/nvn/legacy Probe.m -framework CoreGraphics -framework UIKit -framework Foundation -framework QuartzCore -framework Metal -framework MetalKit -o "$APP/NXProbe"
           cp LICENSE "$APP/LICENSE.txt"
-          xcrun lipo -verify_arch arm64 "$APP/NXProbe"
+          xcrun lipo "$APP/NXProbe" -verify_arch arm64
           xcrun vtool -show-build "$APP/NXProbe"
           zip -qr NXProbe-iOS18.ipa Payload/NXProbe.app
           unzip -t NXProbe-iOS18.ipa
