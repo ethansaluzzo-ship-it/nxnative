@@ -7,9 +7,21 @@ jobs:
   test:
     runs-on: macos-latest
     steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
       - name: Check environment
         run: |
           uname -m
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
           python3 --version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --find metal
+          xcrun --sdk iphoneos --find metallib
+
+      - name: Inspect source
+        run: |
+          ls -la
+          ls -la docs
