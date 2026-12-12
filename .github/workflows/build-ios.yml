@@ -26,6 +26,6 @@ jobs:
           DM_GAME: "0100000000010000"
           DM_IOS_RENDERER: legacy
           DM_LEGACY_TARGET: a10x
-          DM_IOS_DEPLOYMENT_TARGET: "17.0"
+          DM_IOS_DEPLOYMENT_TARGET: "18.0"
         run: |
           python3 dm/ios/tools/build_smoke.py --output "$RUNNER_TEMP/ios-smoke"
