@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: ["01006F8002326000", "010051F0207B2000", "0100000000010000"]
+        game: ["01006F8002326000", "010051F0207B2000", "0100000000010000", "010099C022B96000"]
     name: Legacy iOS 18 (${{ matrix.game }})
     runs-on: macos-latest
     timeout-minutes: 40
