@@ -3,25 +3,24 @@ name: Test iOS Build
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  test:
+  build:
     runs-on: macos-latest
+    timeout-minutes: 40
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
 
-      - name: Check environment
-        run: |
-          uname -m
-          xcodebuild -version
-          python3 --version
-          xcrun --sdk iphoneos --show-sdk-version
-          xcrun --sdk iphoneos --find metal
-          xcrun --sdk iphoneos --find metallib
+      - name: Install XcodeGen
+        run: command -v xcodegen || brew install xcodegen
 
-      - name: Inspect source
+      - name: Compile iOS test application
         run: |
-          ls -la
-          ls -la docs
+          python3 dm/ios/tools/build_smoke.py --output "$RUNNER_TEMP/ios-smoke"
