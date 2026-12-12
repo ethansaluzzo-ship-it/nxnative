@@ -247,7 +247,7 @@ jobs:
           </dict></plist>
           PLIST
           plutil -lint "$APP/Info.plist"
-          xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -O2 -fobjc-arc -fblocks -I dm/gfx/nvn/legacy Probe.m -framework UIKit -framework Foundation -framework QuartzCore -framework Metal -framework MetalKit -o "$APP/NXProbe"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -O2 -fobjc-arc -fblocks -I dm/gfx/nvn/legacy Probe.m -framework CoreGraphics -framework UIKit -framework Foundation -framework QuartzCore -framework Metal -framework MetalKit -o "$APP/NXProbe"
           cp LICENSE "$APP/LICENSE.txt"
           xcrun lipo -verify_arch arm64 "$APP/NXProbe"
           xcrun vtool -show-build "$APP/NXProbe"
